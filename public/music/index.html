@@ -584,50 +584,44 @@ function render(){
 
 /* ================= Persistence & undo ================= */
 function save(){ try { localStorage.setItem(STORE_KEY, JSON.stringify(score)); } catch(e) {} }
-function validImportedScore(s){
-  if (!s || typeof s !== 'object' || !Array.isArray(s.staves) || !s.staves.length || !INSTRUMENTS[s.instrument]) return false;
-  if (!Number.isInteger(s.beats) || s.beats < 1 || s.beats > 12) return false;
-  if (![2,4,8,16].includes(s.beatType) || !Number.isInteger(s.fifths) || s.fifths < -7 || s.fifths > 7) return false;
-  if (!Number.isFinite(s.tempo) || s.tempo < 20 || s.tempo > 300) return false;
-  if (typeof s.title !== 'string' || typeof s.composer !== 'string') return false;
-  if (typeof s.showNames !== 'boolean') return false;
-  if (s.staves.length !== INSTRUMENTS[s.instrument].clefs.length) return false;
-  const measureCount = s.staves[0]?.measures?.length;
-  if (!Number.isInteger(measureCount) || measureCount < 1 || measureCount > 500) return false;
-  return s.staves.every(st => CLEFS[st.clef] && Array.isArray(st.measures) && st.measures.length === measureCount &&
-    st.measures.every(arr => Array.isArray(arr) && arr.length <= 1000 && arr.every(n =>
-      n && typeof n.id === 'string' && n.id.length <= 100 && ['note','rest'].includes(n.type) &&
-      DUR[n.dur] && typeof n.dot === 'boolean' &&
-      (n.type === 'rest' || (Number.isInteger(n.d) && n.d >= CLEFS[st.clef].ref + P_MIN && n.d <= CLEFS[st.clef].ref + P_MAX &&
-        (n.acc === null || n.acc === undefined || Object.prototype.hasOwnProperty.call(ACC_ALTER,n.acc)))))));
-}
-function exportSavedScore(){
-  const data = JSON.stringify(score, null, 2);
-  const blob = new Blob([data], {type:'application/json'});
-  const url = URL.createObjectURL(blob), a = document.createElement('a');
-  const base = (score.title.replace(/[^\\w\\- ]+/g, '').trim().replace(/\\s+/g, '_') || 'score');
-  a.href = url; a.download = base + '.sheetmusic.json';
+
+function downloadScoreFile(){
+  const blob = new Blob([JSON.stringify(score, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'sheet-music-score.json';
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-  toast('Saved score file downloaded. You can import it later.');
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast('Score file saved.');
 }
-function importSavedScore(file){
+function readScoreFile(file){
   if (!file) return;
-  if (file.size > 5 * 1024 * 1024){ toast('That file is too large. Choose a score file under 5 MB.'); return; }
+  if (file.size > 5 * 1024 * 1024){ toast('Please choose a file smaller than 5 MB.'); return; }
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const imported = JSON.parse(String(reader.result || ''));
-      if (!validImportedScore(imported)) throw new Error('invalid score structure');
-      if (!confirm('Replace the current score with the imported file? You can undo this.')) return;
-      const clean = JSON.parse(JSON.stringify(imported));
+      const imported = JSON.parse(reader.result);
+      const valid = imported && typeof imported === 'object' &&
+        INSTRUMENTS[imported.instrument] && Array.isArray(imported.staves) &&
+        imported.staves.length === INSTRUMENTS[imported.instrument].clefs.length &&
+        imported.staves.length > 0 &&
+        imported.staves.every(st => st && CLEFS[st.clef] && Array.isArray(st.measures) &&
+          st.measures.length > 0 && st.measures.every(m => Array.isArray(m) &&
+            m.every(n => n && typeof n.id === 'string' && DUR[n.dur] &&
+              (n.type === 'rest' || (n.type === 'note' && Number.isInteger(n.d))))));
+      if (!valid) throw new Error('Invalid score file');
+      if (!confirm('Replace the current score with this saved file? You can undo this.')) return;
       undoStack.push(JSON.stringify(score));
       if (undoStack.length > 200) undoStack.shift();
       redoStack = [];
-      score = clean; sel = null; activeStaff = 0; stopPlay(); save(); render();
-      toast('Saved score imported successfully.');
-    } catch(e) {
-      toast('Could not import this file. Choose a valid Sheet Music Creator .sheetmusic.json file.');
+      score = JSON.parse(JSON.stringify(imported));
+      sel = null; activeStaff = 0;
+      if (typeof stopPlay === 'function') stopPlay();
+      save(); render();
+      toast('Score imported.');
+    } catch (err) {
+      toast('That file is not a valid saved Sheet Music Creator score.');
     } finally {
       $('importFileInput').value = '';
     }
@@ -635,9 +629,10 @@ function importSavedScore(file){
   reader.onerror = () => { toast('Could not read that file.'); $('importFileInput').value = ''; };
   reader.readAsText(file);
 }
-$('saveFileBtn').addEventListener('click', exportSavedScore);
+$('saveFileBtn').addEventListener('click', downloadScoreFile);
 $('importFileBtn').addEventListener('click', () => $('importFileInput').click());
-$('importFileInput').addEventListener('change', e => importSavedScore(e.target.files[0]));
+$('importFileInput').addEventListener('change', e => readScoreFile(e.target.files[0]));
+
 function load(){
   try {
     const raw = localStorage.getItem(STORE_KEY);
