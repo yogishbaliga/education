@@ -538,11 +538,11 @@ function render(){
 
     sys.ms.forEach(m => {
       const mi = m.mi, sp = L.spacing[mi], xr = m.x + m.W;
-      if (si === 0 && score.repeatStarts.includes(mi)){
+      if (score.repeatStarts.includes(mi)){
         s += ln(m.x + 4, firstTop, m.x + 4, lastBottom, 1.2) + ln(m.x + 9, firstTop, m.x + 9, lastBottom, 3.2);
         s += `<circle cx="${r1(m.x + 15)}" cy="${r1(firstTop + 15)}" r="2.2" fill="currentColor"/><circle cx="${r1(m.x + 15)}" cy="${r1(firstTop + 25)}" r="2.2" fill="currentColor"/>`;
       }
-      if (si === 0 && score.repeatEnds.includes(mi)){
+      if (score.repeatEnds.includes(mi)){
         s += ln(xr - 4, firstTop, xr - 4, lastBottom, 3.2) + ln(xr + 1, firstTop, xr + 1, lastBottom, 1.2);
         s += `<circle cx="${r1(xr - 10)}" cy="${r1(firstTop + 15)}" r="2.2" fill="currentColor"/><circle cx="${r1(xr - 10)}" cy="${r1(firstTop + 25)}" r="2.2" fill="currentColor"/>`;
       }
@@ -723,7 +723,6 @@ function placeAt(x, y){
     return true;
   }
   const arr = score.staves[hit.si].measures[hit.mi];
-  if (tool.kind === 'repeatStart' || tool.kind === 'repeatEnd') return placeAt(x, y);
   const n = makeFromTool(hit.si, hit.p);
   if (used(arr) + ticks(n) > cap()){ toast(fullMsg(hit.mi, arr, ticks(n))); return true; }
   let idx = 0;
