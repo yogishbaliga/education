@@ -289,7 +289,7 @@ const uid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).sli
 function newScore(instrument = 'piano'){
   const inst = INSTRUMENTS[instrument];
   return {
-    version:3, title:'Untitled', composer:'', instrument,
+    version:3, title:'Untitled', composer:'', instrument, repeatStarts:[], repeatEnds:[],
     beats:4, beatType:4, fifths:0, tempo:100, showNames:true,
     staves: inst.clefs.map(c => ({clef:c, measures:[[],[],[],[]]}))
   };
@@ -514,6 +514,8 @@ function render(){
   L = layout(W);
   boxes = []; noteXY = new Map();
   const nM = score.staves[0].measures.length, C = cap();
+  score.repeatStarts = Array.isArray(score.repeatStarts) ? score.repeatStarts : [];
+  score.repeatEnds = Array.isArray(score.repeatEnds) ? score.repeatEnds : [];
   let s = `<rect x="0" y="0" width="${L.width}" height="${L.height}" fill="transparent"/>`;
 
   L.systems.forEach((sys, k) => {
@@ -536,7 +538,15 @@ function render(){
 
     sys.ms.forEach(m => {
       const mi = m.mi, sp = L.spacing[mi], xr = m.x + m.W;
-      if (mi === nM - 1){
+      if (si === 0 && score.repeatStarts.includes(mi)){
+        s += ln(m.x + 4, firstTop, m.x + 4, lastBottom, 1.2) + ln(m.x + 9, firstTop, m.x + 9, lastBottom, 3.2);
+        s += `<circle cx="${r1(m.x + 15)}" cy="${r1(firstTop + 15)}" r="2.2" fill="currentColor"/><circle cx="${r1(m.x + 15)}" cy="${r1(firstTop + 25)}" r="2.2" fill="currentColor"/>`;
+      }
+      if (si === 0 && score.repeatEnds.includes(mi)){
+        s += ln(xr - 4, firstTop, xr - 4, lastBottom, 3.2) + ln(xr + 1, firstTop, xr + 1, lastBottom, 1.2);
+        s += `<circle cx="${r1(xr - 10)}" cy="${r1(firstTop + 15)}" r="2.2" fill="currentColor"/><circle cx="${r1(xr - 10)}" cy="${r1(firstTop + 25)}" r="2.2" fill="currentColor"/>`;
+      }
+      if (mi === nM - 1 && !score.repeatEnds.includes(mi)){
         s += ln(xr - 6, firstTop, xr - 6, lastBottom, 1);
         s += `<rect x="${r1(xr - 3.5)}" y="${firstTop}" width="3.5" height="${lastBottom - firstTop}" fill="currentColor"/>`;
       } else s += ln(xr, firstTop, xr, lastBottom, 1.1);
@@ -616,6 +626,8 @@ function readScoreFile(file){
       if (undoStack.length > 200) undoStack.shift();
       redoStack = [];
       score = JSON.parse(JSON.stringify(imported));
+      score.repeatStarts = Array.isArray(score.repeatStarts) ? score.repeatStarts : [];
+      score.repeatEnds = Array.isArray(score.repeatEnds) ? score.repeatEnds : [];
       sel = null; activeStaff = 0;
       if (typeof stopPlay === 'function') stopPlay();
       save(); render();
@@ -640,6 +652,8 @@ function load(){
     const s = JSON.parse(raw);
     if (!s || !Array.isArray(s.staves) || !s.staves.length || !INSTRUMENTS[s.instrument]) return null;
     if (!s.staves.every(st => CLEFS[st.clef] && Array.isArray(st.measures) && st.measures.length === s.staves[0].measures.length)) return null;
+    s.repeatStarts = Array.isArray(s.repeatStarts) ? s.repeatStarts : [];
+    s.repeatEnds = Array.isArray(s.repeatEnds) ? s.repeatEnds : [];
     return s;
   } catch(e) { return null; }
 }
@@ -701,7 +715,15 @@ function makeFromTool(si, p){
 function placeAt(x, y){
   const hit = hitTest(x, y);
   if (!hit) return false;
+  if (tool.kind === 'repeatStart' || tool.kind === 'repeatEnd'){
+    const key = tool.kind === 'repeatStart' ? 'repeatStarts' : 'repeatEnds';
+    const marks = score[key] || (score[key] = []), next = !marks.includes(hit.mi);
+    commit(() => { score[key] = marks.filter(i => i !== hit.mi); if (next) score[key].push(hit.mi); score[key].sort((a,b) => a-b); });
+    toast(next ? (key === 'repeatStarts' ? 'Repeat starts here.' : 'Repeat ends here (plays twice).') : 'Repeat sign removed.');
+    return true;
+  }
   const arr = score.staves[hit.si].measures[hit.mi];
+  if (tool.kind === 'repeatStart' || tool.kind === 'repeatEnd') return placeAt(x, y);
   const n = makeFromTool(hit.si, hit.p);
   if (used(arr) + ticks(n) > cap()){ toast(fullMsg(hit.mi, arr, ticks(n))); return true; }
   let idx = 0;
@@ -842,7 +864,9 @@ function buildPalette(){
   $('modGroup').insertAdjacentHTML('beforeend',
     `<button class="tool" id="dotTool" title="Dotted (.)" aria-label="Dotted" aria-pressed="false"><svg viewBox="-6 -6 12 12" width="10" height="10"><circle r="3" fill="currentColor"/></svg></button>` +
     `<button class="tool wide" data-acc="" title="No accidental" aria-pressed="true">None</button>` +
-    ['sharp','flat','natural'].map(a => `<button class="tool" data-acc="${a}" title="${a[0].toUpperCase() + a.slice(1)}" aria-label="${a}" aria-pressed="false">${accIcon(a)}</button>`).join(''));
+    ['sharp','flat','natural'].map(a => `<button class="tool" data-acc="${a}" title="${a[0].toUpperCase() + a.slice(1)}" aria-label="${a}" aria-pressed="false">${accIcon(a)}</button>`).join('') +
+    `<button class="tool wide" data-kind="repeatStart" title="Toggle repeat start (𝄆)">𝄆 Start</button>` +
+    `<button class="tool wide" data-kind="repeatEnd" title="Toggle repeat end (𝄇; plays twice)">𝄇 End</button>`);
 }
 function syncPalette(){
   document.querySelectorAll('#palette [data-kind]').forEach(b => {
@@ -855,7 +879,7 @@ function syncPalette(){
 }
 function setToolFrom(btn){
   if (btn.dataset.kind === 'select') tool.kind = 'select';
-  else { tool.kind = btn.dataset.kind; tool.dur = btn.dataset.dur; }
+  else { tool.kind = btn.dataset.kind; if (btn.dataset.dur) tool.dur = btn.dataset.dur; }
   syncPalette();
 }
 
@@ -1094,7 +1118,7 @@ $('removeMeasureBtn').addEventListener('click', () => {
   const nM = score.staves[0].measures.length;
   if (nM <= 1){ toast('A score needs at least one measure.'); return; }
   if (score.staves.some(st => st.measures[nM-1].length) && !confirm(`Measure ${nM} has notes. Remove it anyway?`)) return;
-  commit(() => score.staves.forEach(st => st.measures.pop()));
+  commit(() => { score.staves.forEach(st => st.measures.pop()); score.repeatStarts = (score.repeatStarts || []).filter(i => i < nM - 1); score.repeatEnds = (score.repeatEnds || []).filter(i => i < nM - 1); });
   if (!find(sel)){ sel = null; render(); }
 });
 $('clearBtn').addEventListener('click', () => {
@@ -1210,12 +1234,23 @@ function togglePlay(){
   if (lastMi < 0){ toast('There’s nothing to play yet. Place some notes first.'); return; }
   playing = true; $('playBtn').textContent = 'Stop';
   const spt = 60 / score.tempo / 8, C = cap(), t0 = c.currentTime + 0.12, voice = INSTRUMENTS[score.instrument].voice;
+  const sequence = [], starts = score.repeatStarts || [], ends = score.repeatEnds || [], repeatStack = [], repeatedEnds = new Set();
+  for (let mi = startMi; mi <= lastMi; ){
+    sequence.push(mi);
+    if (starts.includes(mi)) repeatStack.push(mi);
+    if (ends.includes(mi)){
+      const from = repeatStack.length ? repeatStack[repeatStack.length - 1] : startMi;
+      if (!repeatedEnds.has(mi) && from <= mi){ repeatedEnds.add(mi); mi = from; continue; }
+      if (repeatStack.length) repeatStack.pop();
+    }
+    mi++;
+  }
   let endTime = 0;
   score.staves.forEach(st => {
-    for (let mi = startMi; mi <= lastMi; mi++){
+    sequence.forEach((mi, seqIndex) => {
       let t = 0;
       st.measures[mi].forEach((n, i) => {
-        const start = t0 + ((mi - startMi) * C + t) * spt, dur = ticks(n) * spt;
+        const start = t0 + (seqIndex * C + t) * spt, dur = ticks(n) * spt;
         t += ticks(n);
         endTime = Math.max(endTime, start + dur);
         if (n.type === 'note') voiceNote(c, freqOf(n.d, effAlter(st.measures[mi], i)), start, dur * 0.95, voice);
@@ -1223,7 +1258,7 @@ function togglePlay(){
         playTimers.push(setTimeout(() => { const el = svg.querySelector(`[data-id="${n.id}"]`); if (el) el.classList.add('playing'); }, on));
         playTimers.push(setTimeout(() => { const el = svg.querySelector(`[data-id="${n.id}"]`); if (el) el.classList.remove('playing'); }, off));
       });
-    }
+    });
   });
   playTimers.push(setTimeout(stopPlay, (endTime - c.currentTime) * 1000 + 300));
 }
@@ -1249,6 +1284,7 @@ function buildMusicXML(){
 `;
   for (let mi = 0; mi < nM; mi++){
     x += `    <measure number="${mi + 1}">\n`;
+    if ((score.repeatStarts || []).includes(mi)) x += `      <barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>\n`;
     if (mi === 0){
       x += `      <attributes><divisions>8</divisions><key><fifths>${score.fifths}</fifths></key><time><beats>${score.beats}</beats><beat-type>${score.beatType}</beat-type></time>`;
       if (multi) x += `<staves>${score.staves.length}</staves>`;
@@ -1284,7 +1320,8 @@ function buildMusicXML(){
       });
       prevTotal = used(arr);
     });
-    if (mi === nM - 1) x += `      <barline location="right"><bar-style>light-heavy</bar-style></barline>\n`;
+    if ((score.repeatEnds || []).includes(mi)) x += `      <barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>\n`;
+    else if (mi === nM - 1) x += `      <barline location="right"><bar-style>light-heavy</bar-style></barline>\n`;
     x += `    </measure>\n`;
   }
   x += `  </part>\n</score-partwise>\n`;
