@@ -995,7 +995,7 @@ svg.addEventListener('pointerdown', e => {
     if (sel !== id) select(id);
     const loc = find(id);
     if (loc && loc.n.type === 'note'){
-      nDrag = {id, y:e.clientY, d:loc.n.d, acc:loc.n.acc, snap:JSON.stringify(score), changed:false, pid:e.pointerId, si:loc.si};
+      nDrag = {id, y:e.clientY, d:loc.n.d, acc:loc.n.acc, alter:effAlter(loc.arr, loc.i), snap:JSON.stringify(score), changed:false, pid:e.pointerId, si:loc.si};
       svg.setPointerCapture(e.pointerId);
     }
     return;
@@ -1010,7 +1010,8 @@ svg.addEventListener('pointermove', e => {
     const nd = Math.max(ref + P_MIN, Math.min(ref + P_MAX, nDrag.d + steps));
     if (nd !== loc.n.d){
       loc.n.d = nd;
-      loc.n.acc = nDrag.acc;
+      const movedKeyAlter = keyAlter(STEPS[mod(nd,7)]);
+      loc.n.acc = nDrag.acc || (nDrag.alter !== movedKeyAlter ? (nDrag.alter > 0 ? 'sharp' : nDrag.alter < 0 ? 'flat' : 'natural') : null);
       nDrag.changed = true;
       render();
       audition(loc.n, loc.si, 0.18);
@@ -1128,20 +1129,25 @@ $('clefControls').addEventListener('change', e => {
   commit(() => { score.staves[si].clef = e.target.value; });
 });
 $('instrument').addEventListener('change', e => {
-  const key = e.target.value, inst = INSTRUMENTS[key];
-  const extra = score.staves.slice(inst.clefs.length);
-  if (extra.some(st => st.measures.some(a => a.length)) &&
-      !confirm(`${inst.name} uses one staff. Notes on the lower staff will be removed. Continue?`)){
-    e.target.value = score.instrument; return;
-  }
-  const nM = score.staves[0].measures.length;
-  commit(() => {
-    score.instrument = key;
-    score.staves = inst.clefs.map((c, i) => score.staves[i]
-      ? {clef:c, measures:score.staves[i].measures}
-      : {clef:c, measures:Array.from({length:nM}, () => [])});
+  const key = e.target.value, inst = INSTRUMENTS[key], existing = score.staves;
+  const nM = existing[0].measures.length, usedIndices = new Set();
+  // Keep a matching clef's notes when changing instruments (e.g. piano bass -> trombone).
+  const chosen = inst.clefs.map(c => {
+    let i = existing.findIndex((st, j) => !usedIndices.has(j) && st.clef === c);
+    if (i < 0) i = existing.findIndex((st, j) => !usedIndices.has(j));
+    if (i >= 0) usedIndices.add(i);
+    return i >= 0 ? {clef:c, measures:existing[i].measures} :
+      {clef:c, measures:Array.from({length:nM}, () => [])};
   });
-  if (!find(sel)) { sel = null; render(); }
+  const discarded = existing.filter((st, i) => !usedIndices.has(i) && st.measures.some(a => a.length));
+  if (discarded.length){
+    const names = discarded.map(st => CLEFS[st.clef].name).join(', ');
+    if (!confirm(`${inst.name} uses ${inst.clefs.length} staff. Notes on the discarded ${names} staff will be removed. Continue?`)){
+      e.target.value = score.instrument; return;
+    }
+  }
+  commit(() => { score.instrument = key; score.staves = chosen; });
+  if (!find(sel)) sel = null;
   activeStaff = Math.min(activeStaff, score.staves.length - 1);
 });
 function timeChanged(){
