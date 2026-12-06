@@ -272,6 +272,7 @@ const STORE_KEY = 'sheet-music-creator-v3';
 /* ================= State ================= */
 let score;
 let sel = null;               // selected note id
+let selectedRepeat = null;     // selected repeat marker
 let activeStaff = 0;
 let tool = {kind:'note', dur:'q', dot:false, acc:null};
 let undoStack = [], redoStack = [];
@@ -454,8 +455,9 @@ function measureSpacing(mi){
   });
   const times = [...new Set(events.map(e => e.t))].sort((a,b) => a - b);
   const off = new Map();
-  if (!times.length) return {natW:120, off};
-  let x = 16;
+  const repeatLead = (score.repeatStarts || []).includes(mi) ? 34 : 16;
+  if (!times.length) return {natW:Math.max(120, repeatLead + 4), off};
+  let x = repeatLead;
   times.forEach((t, k) => {
     const here = events.filter(e => e.t === t);
     if (here.some(e => e.n.type === 'note' && e.n.acc)) x += 10;
@@ -720,17 +722,19 @@ function makeFromTool(si, p){
   const ref = CLEFS[score.staves[si].clef].ref;
   return tool.kind === 'rest'
     ? {id:uid(), type:'rest', dur:tool.dur, dot:tool.dot}
-    : {id:uid(), type:'note', dur:tool.dur, dot:tool.dot, d:ref + p, acc:tool.acc};
+    : {id:uid(), type:'note', dur:tool.dur, dot:tool.dot, d:ref + p, acc:tool.acc || null};
 }
 function placeAt(x, y){
   const hit = hitTest(x, y);
   if (!hit) return false;
   if (tool.kind === 'repeatStart' || tool.kind === 'repeatEnd'){
-    const key = tool.kind === 'repeatStart' ? 'repeatStarts' : 'repeatEnds';
+    const kind = tool.kind === 'repeatStart' ? 'start' : 'end', key = kind === 'start' ? 'repeatStarts' : 'repeatEnds';
     const marks = score[key] || (score[key] = []), next = !marks.includes(hit.mi);
-    commit(() => { score[key] = marks.filter(i => i !== hit.mi); if (next) score[key].push(hit.mi); score[key].sort((a,b) => a-b); });
-    toast(next ? (key === 'repeatStarts' ? 'Repeat starts here.' : 'Repeat ends here (plays twice).') : 'Repeat sign removed.');
-    return true;
+    if (next && (marks.includes(hit.mi - 1) || marks.includes(hit.mi + 1))){ toast('Repeat signs of the same type cannot be in adjacent measures.'); return true; }
+    commit(() => { score[key] = next ? [...marks, hit.mi].sort((a,b) => a-b) : marks.filter(i => i !== hit.mi); });
+    selectedRepeat = next ? {kind, mi:hit.mi} : null;
+    toast(next ? (kind === 'start' ? 'Repeat starts here.' : 'Repeat ends here (plays twice).') : 'Repeat sign removed.');
+    render(); return true;
   }
   const arr = score.staves[hit.si].measures[hit.mi];
   const n = makeFromTool(hit.si, hit.p);
@@ -744,12 +748,20 @@ function placeAt(x, y){
   return true;
 }
 function select(id){
+  selectedRepeat = null;
   sel = id;
   const loc = find(id);
   if (loc) activeStaff = loc.si;
   render();
 }
+function deleteSelectedRepeat(){
+  if (!selectedRepeat) return;
+  const {kind, mi} = selectedRepeat, key = kind === 'start' ? 'repeatStarts' : 'repeatEnds';
+  commit(() => { score[key] = (score[key] || []).filter(i => i !== mi); });
+  selectedRepeat = null;
+}
 function deleteSelected(){
+  selectedRepeat = null;
   const loc = find(sel); if (!loc) return;
   const list = staffList(loc.si);
   const k = list.findIndex(e => e.n.id === sel);
@@ -933,7 +945,7 @@ $('palette').addEventListener('click', e => {
   if (sb){ tool.kind = 'select'; syncPalette(); return; }
   if (e.target.closest('#dotTool')){ tool.dot = !tool.dot; syncPalette(); return; }
   const ab = e.target.closest('[data-acc]');
-  if (ab){ tool.acc = ab.dataset.acc || null; syncPalette(); }
+  if (ab){ tool.acc = ab.dataset.acc || null; tool.kind = 'note'; syncPalette(); renderInspector(); }
 });
 
 /* ================= Score pointer handling ================= */
@@ -964,14 +976,22 @@ function measureInfo(hit){
   $('hoverInfo').textContent = `Measure ${hit.mi + 1}${staffName}: ${beatsOf(used(arr))} of ${score.beats} beats`;
 }
 
-let press = null, nDrag = null;
+let press = null, nDrag = null, repeatDrag = null;
 svg.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
+  const rg = e.target.closest('[data-repeat]');
   const g = e.target.closest('[data-id]');
   const pt = svgPoint(e);
+  if (rg){
+    e.preventDefault();
+    const kind = rg.dataset.repeat, mi = +rg.dataset.mi;
+    selectedRepeat = {kind, mi}; repeatDrag = {kind, from:mi, x:e.clientX, pid:e.pointerId};
+    svg.setPointerCapture(e.pointerId); renderInspector(); return;
+  }
   if (g){
     e.preventDefault();
     const id = g.dataset.id;
+    selectedRepeat = null;
     if (sel !== id) select(id);
     const loc = find(id);
     if (loc && loc.n.type === 'note'){
@@ -990,7 +1010,7 @@ svg.addEventListener('pointermove', e => {
     const nd = Math.max(ref + P_MIN, Math.min(ref + P_MAX, nDrag.d + steps));
     if (nd !== loc.n.d){
       loc.n.d = nd;
-      loc.n.acc = nd === nDrag.d ? nDrag.acc : null;
+      loc.n.acc = nDrag.acc;
       nDrag.changed = true;
       render();
       audition(loc.n, loc.si, 0.18);
@@ -1003,6 +1023,19 @@ svg.addEventListener('pointermove', e => {
   }
 });
 svg.addEventListener('pointerup', e => {
+  if (repeatDrag && e.pointerId === repeatDrag.pid){
+    const drag = repeatDrag; repeatDrag = null; const pt = svgPoint(e);
+    if (Math.abs(e.clientX - drag.x) > 7){
+      const hit = hitTest(pt.x, pt.y);
+      if (hit){
+        const key = drag.kind === 'start' ? 'repeatStarts' : 'repeatEnds', marks = score[key] || [];
+        if (marks.includes(hit.mi) && hit.mi !== drag.from) toast('That measure already has this repeat sign.');
+        else if (marks.some(i => i !== drag.from && (i === hit.mi - 1 || i === hit.mi + 1))) toast('Repeat signs of the same type cannot be in adjacent measures.');
+        else { commit(() => { score[key] = marks.filter(i => i !== drag.from).concat(hit.mi).sort((a,b) => a-b); }); selectedRepeat = {kind:drag.kind, mi:hit.mi}; }
+      }
+    }
+    render(); return;
+  }
   if (nDrag && e.pointerId === nDrag.pid){
     if (nDrag.changed){
       undoStack.push(nDrag.snap); redoStack = [];
@@ -1015,7 +1048,7 @@ svg.addEventListener('pointerup', e => {
   const p = press; press = null;
   if (Math.hypot(e.clientX - p.cx, e.clientY - p.cy) > 8) return;
   if (tool.kind !== 'select' && placeAt(p.x, p.y)) return;
-  if (sel){ sel = null; render(); }
+  if (sel || selectedRepeat){ sel = null; selectedRepeat = null; render(); }
 });
 svg.addEventListener('pointercancel', () => { press = null; if (nDrag && nDrag.changed){ undoStack.push(nDrag.snap); save(); } nDrag = null; });
 svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clearGhost(); });
@@ -1023,6 +1056,10 @@ svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clear
 /* ================= Inspector ================= */
 function renderInspector(){
   const box = $('inspector');
+  if (selectedRepeat){
+    box.innerHTML = `<div class="what">${selectedRepeat.kind === 'start' ? '𝄆 Repeat start' : '𝄇 Repeat end'}<small>Measure ${selectedRepeat.mi + 1} · Select and drag to move</small></div><div class="grp"><button class="btn danger" data-act="repeat-del">Delete repeat sign</button></div>`;
+    return;
+  }
   const loc = find(sel);
   if (!loc){
     box.innerHTML = tool.kind === 'select'
@@ -1057,6 +1094,7 @@ $('inspector').addEventListener('click', e => {
     case 'down': stepPitch(-1); break;
     case 'rest': toggleRest(); break;
     case 'del': deleteSelected(); break;
+    case 'repeat-del': deleteSelectedRepeat(); break;
   }
 });
 
@@ -1162,12 +1200,16 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (k === 'ArrowLeft' || k === 'ArrowRight'){ e.preventDefault(); moveSelection(k === 'ArrowLeft' ? -1 : 1); return; }
-  if (k === 'Delete' || k === 'Backspace'){ if (sel){ e.preventDefault(); deleteSelected(); } return; }
+  if (k === 'Delete' || k === 'Backspace'){
+    if (selectedRepeat){ e.preventDefault(); deleteSelectedRepeat(); return; }
+    if (sel){ e.preventDefault(); deleteSelected(); } return;
+  }
   if (k === '+' || k === '='){ setAcc('sharp'); return; }
   if (k === '-' || k === '_'){ setAcc('flat'); return; }
   if (k === 'n' || k === 'N'){ setAcc('natural'); return; }
   if (k === 'Escape'){
-    if (sel){ sel = null; render(); }
+    if (selectedRepeat){ selectedRepeat = null; render(); }
+    else if (sel){ sel = null; render(); }
     else { tool.kind = 'select'; syncPalette(); renderInspector(); clearGhost(); }
   }
 });
