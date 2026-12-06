@@ -539,12 +539,22 @@ function render(){
     sys.ms.forEach(m => {
       const mi = m.mi, sp = L.spacing[mi], xr = m.x + m.W;
       if (score.repeatStarts.includes(mi)){
+        const chosen = selectedRepeat && selectedRepeat.kind === 'start' && selectedRepeat.mi === mi;
+        s += `<g class="repeat-mark${chosen ? ' sel' : ''}" data-repeat="start" data-mi="${mi}" style="cursor:pointer">`;
+        s += `<rect x="${r1(m.x)}" y="${firstTop}" width="25" height="${lastBottom-firstTop}" fill="transparent" pointer-events="all"/>`;
         s += ln(m.x + 4, firstTop, m.x + 4, lastBottom, 1.2) + ln(m.x + 9, firstTop, m.x + 9, lastBottom, 3.2);
         s += `<circle cx="${r1(m.x + 15)}" cy="${r1(firstTop + 15)}" r="2.2" fill="currentColor"/><circle cx="${r1(m.x + 15)}" cy="${r1(firstTop + 25)}" r="2.2" fill="currentColor"/>`;
+        if (chosen) s += `<rect x="${r1(m.x)}" y="${firstTop}" width="25" height="${lastBottom-firstTop}" fill="#4777ff" opacity=".12" pointer-events="none"/>`;
+        s += `</g>`;
       }
       if (score.repeatEnds.includes(mi)){
+        const chosen = selectedRepeat && selectedRepeat.kind === 'end' && selectedRepeat.mi === mi;
+        s += `<g class="repeat-mark${chosen ? ' sel' : ''}" data-repeat="end" data-mi="${mi}" style="cursor:pointer">`;
+        s += `<rect x="${r1(xr-25)}" y="${firstTop}" width="25" height="${lastBottom-firstTop}" fill="transparent" pointer-events="all"/>`;
         s += ln(xr - 4, firstTop, xr - 4, lastBottom, 3.2) + ln(xr + 1, firstTop, xr + 1, lastBottom, 1.2);
         s += `<circle cx="${r1(xr - 10)}" cy="${r1(firstTop + 15)}" r="2.2" fill="currentColor"/><circle cx="${r1(xr - 10)}" cy="${r1(firstTop + 25)}" r="2.2" fill="currentColor"/>`;
+        if (chosen) s += `<rect x="${r1(xr-25)}" y="${firstTop}" width="25" height="${lastBottom-firstTop}" fill="#4777ff" opacity=".12" pointer-events="none"/>`;
+        s += `</g>`;
       }
       if (mi === nM - 1 && !score.repeatEnds.includes(mi)){
         s += ln(xr - 6, firstTop, xr - 6, lastBottom, 1);
