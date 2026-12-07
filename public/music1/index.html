@@ -688,7 +688,11 @@ async function initCloud(){
     if (event === 'SIGNED_IN' && sessionNow?.user) {
       toast('Signed in as ' + (sessionNow.user.email || 'your account') + '.');
     }
-    if (event === 'SIGNED_OUT') toast('Signed out.');
+    if (event === 'SIGNED_OUT') {
+      currentCloudScoreId = null;
+      setCloudUI(null);
+      toast('Signed out.');
+    }
   });
 
   $('cloudSignInBtn').addEventListener('click', async () => {
