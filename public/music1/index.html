@@ -651,13 +651,18 @@ async function initCloud(){
     toast('Cloud scores are staged. Add your Supabase project URL and public key to enable sign-in.');
     return;
   }
-  const {data:{session}} = await cloudClient.auth.getSession();
-  cloudSession = session;
-  setCloudUI(session?.user);
-  cloudClient.auth.onAuthStateChange((_event, sessionNow) => {
+
+  // Subscribe before reading the stored session so the initial auth event and
+  // OAuth redirect session cannot be missed or overwritten by initialization.
+  cloudClient.auth.onAuthStateChange((event, sessionNow) => {
     cloudSession = sessionNow;
     setCloudUI(sessionNow?.user);
+    if (event === 'SIGNED_IN' && sessionNow?.user) {
+      toast('Signed in as ' + (sessionNow.user.email || 'your account') + '.');
+    }
+    if (event === 'SIGNED_OUT') toast('Signed out.');
   });
+
   $('cloudSignInBtn').addEventListener('click', async () => {
     const {error} = await cloudClient.auth.signInWithOAuth({
       provider:'google',
@@ -671,6 +676,19 @@ async function initCloud(){
   });
   $('cloudSaveBtn').addEventListener('click', saveCloudScore);
   $('cloudOpenBtn').addEventListener('click', openCloudScore);
+
+  try {
+    const {data,error} = await cloudClient.auth.getSession();
+    if (error) throw error;
+    cloudSession = data.session;
+    setCloudUI(data.session?.user);
+    if (!data.session && (location.search.includes('code=') || location.hash.includes('access_token'))) {
+      toast('Google returned to the app, but no session was found. Check the Supabase redirect URL settings.');
+    }
+  } catch (error) {
+    setCloudUI(null);
+    toast('Could not restore sign-in: ' + (error?.message || 'Unknown authentication error'));
+  }
 }
 async function saveCloudScore(){
   if (!cloudClient || !cloudSession?.user){ toast('Please sign in first.'); return; }
