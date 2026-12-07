@@ -40,6 +40,21 @@ button{ cursor:pointer; }
 }
 .top h1{ font-size:16px; font-weight:650; margin:0 auto 0 0; letter-spacing:.01em; }
 .actions{ display:flex; flex-wrap:wrap; gap:6px; }
+.menu-group{ position:relative; }
+.menu-group > summary{ list-style:none; user-select:none; }
+.menu-group > summary::-webkit-details-marker{ display:none; }
+.menu-group > summary::after{ content:" ▾"; font-size:11px; }
+.menu-panel{
+  position:absolute; top:calc(100% + 5px); right:0; z-index:15;
+  min-width:190px; padding:5px; display:flex; flex-direction:column; gap:2px;
+  background:var(--chrome); border:1px solid var(--line); border-radius:8px;
+  box-shadow:0 8px 24px rgba(0,0,0,.16);
+}
+.menu-item{
+  text-align:left; border:0; background:transparent; color:var(--ink);
+  border-radius:5px; padding:8px 10px; white-space:nowrap;
+}
+.menu-item:hover{ background:var(--accent-soft); }
 .btn{
   border:1px solid var(--line); background:transparent; border-radius:7px;
   padding:6px 11px; min-height:34px;
@@ -161,16 +176,27 @@ button{ cursor:pointer; }
     <button class="btn" id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
     <button class="btn" id="redoBtn" title="Redo (Ctrl+Shift+Z)">Redo</button>
     <button class="btn primary" id="playBtn" title="Play (Space)">Play</button>
-    <button class="btn" id="cloudSignInBtn">Sign in with Google</button>
-    <span id="cloudUser" style="display:none;font-size:12px;color:var(--muted)"></span>
-    <button class="btn" id="cloudSaveBtn" style="display:none">Save to cloud</button>
-    <button class="btn" id="cloudOpenBtn" style="display:none">Open cloud score</button>
-    <button class="btn" id="cloudSignOutBtn" style="display:none">Sign out</button>
-    <button class="btn" id="saveFileBtn">Save score</button>
-    <button class="btn" id="importFileBtn">Import saved file</button>
+    <details class="menu-group">
+      <summary class="btn">File</summary>
+      <div class="menu-panel">
+        <button class="menu-item" id="saveFileBtn">Save score</button>
+        <button class="menu-item" id="importFileBtn">Import saved file</button>
+        <button class="menu-item" id="xmlBtn">Export to MusicXML</button>
+        <button class="menu-item" id="printBtn">Print PDF</button>
+      </div>
+    </details>
     <input id="importFileInput" type="file" accept=".json,.sheetmusic,application/json" hidden>
-    <button class="btn" id="xmlBtn">Export MusicXML</button>
-    <button class="btn" id="printBtn">Print / PDF</button>
+    <details class="menu-group" id="cloudMenu">
+      <summary class="btn">Cloud</summary>
+      <div class="menu-panel">
+        <button class="menu-item" id="cloudSignInBtn">Sign in with Google</button>
+        <button class="menu-item" id="cloudOpenBtn" style="display:none">Open from cloud storage</button>
+        <button class="menu-item" id="cloudSaveAsBtn" style="display:none">Save As…</button>
+        <button class="menu-item" id="cloudSignOutBtn" style="display:none">Sign out</button>
+      </div>
+    </details>
+    <button class="btn" id="cloudSaveCurrentBtn" title="Save changes to this cloud score" aria-label="Save changes to this cloud score" style="display:none">💾</button>
+    <span id="cloudUser" style="display:none;font-size:12px;color:var(--muted)"></span>
     <button class="btn danger" id="clearBtn">Clear</button>
   </div>
 </header>
@@ -249,6 +275,7 @@ const cloudClient = SUPABASE_CONFIGURED && window.supabase?.createClient
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
   : null;
 let cloudSession = null;
+let currentCloudScoreId = null;
 /* ================= Constants ================= */
 const SP = 10, HALF = SP / 2;
 const STEPS = ['C','D','E','F','G','A','B'];
@@ -629,7 +656,8 @@ function setCloudUI(user){
   const signedIn = !!user;
   $('cloudSignInBtn').style.display = signedIn ? 'none' : '';
   $('cloudUser').style.display = signedIn ? '' : 'none';
-  $('cloudSaveBtn').style.display = signedIn ? '' : 'none';
+  $('cloudSaveAsBtn').style.display = signedIn ? '' : 'none';
+  $('cloudSaveCurrentBtn').style.display = signedIn && currentCloudScoreId ? '' : 'none';
   $('cloudOpenBtn').style.display = signedIn ? '' : 'none';
   $('cloudSignOutBtn').style.display = signedIn ? '' : 'none';
   $('cloudUser').textContent = signedIn ? (user.email || 'Signed in') : '';
@@ -674,7 +702,8 @@ async function initCloud(){
     const {error} = await cloudClient.auth.signOut();
     if (error) toast('Sign out failed: ' + error.message);
   });
-  $('cloudSaveBtn').addEventListener('click', saveCloudScore);
+  $('cloudSaveAsBtn').addEventListener('click', saveCloudScoreAs);
+  $('cloudSaveCurrentBtn').addEventListener('click', saveCurrentCloudScore);
   $('cloudOpenBtn').addEventListener('click', openCloudScore);
 
   try {
@@ -690,20 +719,34 @@ async function initCloud(){
     toast('Could not restore sign-in: ' + (error?.message || 'Unknown authentication error'));
   }
 }
-async function saveCloudScore(){
+async function saveCloudScoreAs(){
   if (!cloudClient || !cloudSession?.user){ toast('Please sign in first.'); return; }
   const suggested = (score.title || 'Untitled').trim() || 'Untitled';
-  const title = prompt('Name this cloud score:', suggested);
+  const title = prompt('Save this as a new cloud score:', suggested);
   if (title === null) return;
   const cleanTitle = title.trim().slice(0,120);
   if (!cleanTitle){ toast('Please enter a score name.'); return; }
-  const {error} = await cloudClient.from('music_scores').insert({
+  const {data,error} = await cloudClient.from('music_scores').insert({
     user_id:cloudSession.user.id,
     title:cleanTitle,
     score_json:score
-  });
+  }).select('id').single();
   if (error){ toast('Cloud save failed: ' + error.message); return; }
-  toast('Saved "' + cleanTitle + '" to your cloud library.');
+  currentCloudScoreId = data.id;
+  setCloudUI(cloudSession.user);
+  toast('Saved "' + cleanTitle + '" as a new cloud score.');
+}
+async function saveCurrentCloudScore(){
+  if (!cloudClient || !cloudSession?.user || !currentCloudScoreId){
+    toast('Open a cloud score first, or use Save As.'); return;
+  }
+  const title = (score.title || 'Untitled').trim().slice(0,120) || 'Untitled';
+  const {error} = await cloudClient.from('music_scores')
+    .update({title,score_json:score})
+    .eq('id',currentCloudScoreId)
+    .eq('user_id',cloudSession.user.id);
+  if (error){ toast('Could not save cloud score: ' + error.message); return; }
+  toast('Changes saved to "' + title + '".');
 }
 async function openCloudScore(){
   if (!cloudClient || !cloudSession?.user){ toast('Please sign in first.'); return; }
@@ -720,7 +763,7 @@ async function openCloudScore(){
     toast('That score number is not in the list.'); return;
   }
   const {data,error:loadError} = await cloudClient.from('music_scores')
-    .select('score_json').eq('id',rows[index].id).single();
+    .select('score_json,title').eq('id',rows[index].id).single();
   if (loadError){ toast('Could not open score: ' + loadError.message); return; }
   if (!validCloudScore(data.score_json)){ toast('That cloud record is not a valid score.'); return; }
   if (!confirm('Replace the current score with "' + rows[index].title + '"? You can undo this.')) return;
@@ -728,6 +771,9 @@ async function openCloudScore(){
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
   score = JSON.parse(JSON.stringify(data.score_json));
+  currentCloudScoreId = rows[index].id;
+  score.title = data.title || score.title;
+  setCloudUI(cloudSession.user);
   score.repeatStarts = Array.isArray(score.repeatStarts) ? score.repeatStarts : [];
   score.repeatEnds = Array.isArray(score.repeatEnds) ? score.repeatEnds : [];
   sel = null; selectedRepeat = null; activeStaff = 0;
@@ -770,6 +816,8 @@ function readScoreFile(file){
       if (undoStack.length > 200) undoStack.shift();
       redoStack = [];
       score = JSON.parse(JSON.stringify(imported));
+      currentCloudScoreId = null;
+      setCloudUI(cloudSession?.user);
       score.repeatStarts = Array.isArray(score.repeatStarts) ? score.repeatStarts : [];
       score.repeatEnds = Array.isArray(score.repeatEnds) ? score.repeatEnds : [];
       sel = null; activeStaff = 0;
